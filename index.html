@@ -47,7 +47,7 @@ textarea{width:100%;background:transparent;border:1px solid var(--line);border-r
 <h1>AI 語音工作日誌</h1>
 <div id="ym"></div><div id="num"></div><div id="wk"></div>
 <button id="start" disabled>開始今天的對談</button>
-<div id="mic" hidden><small>全程錄音中</small><div id="lv"><i></i></div><small id="micN"></small></div>
+<div id="mic" hidden><small id="recT">全程錄音中</small><div id="lv"><i></i></div><small id="micN"></small></div>
 <button id="talk" hidden>繼續對談</button>
 <button id="end" class="ghost" hidden>結束並整理日誌</button>
 <p id="status" role="status">載入中…</p>
@@ -151,9 +151,11 @@ const keep=()=>{if(chunks.length&&rec){const mt=rec.mimeType||rec.mime||'audio/w
 /* speech to text: the browser's own recognition first, claude.ai dictation when that fails */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let srOK=!!SR,sr=null,srDone=null,srErr='',base='',part='',lastText=0,since=0,hasInterim=false,dictRetry=0;
 const put=t=>{t=t.trimStart();if(t!==$('draft').value){$('draft').value=t;lastText=Date.now()}};
-const langs=['zh-TW','zh',null];
+const langs=['zh-TW','zh',null];let phoneDict=false;
 function dictStart(){ /* must run directly inside a click or allowed gesture */
+  /* phones: fall back to the browser's recognition when dictation is not offered */
   const l=langs[0];return dict.start(l?{language:l}:undefined).then(()=>{dictRetry=0;return true},e=>{
+    if(phoneDict&&['unavailable','upstream_error','not_granted'].includes(e.code)){phoneDict=false;dict=null;srOK=true;return true}
     if(e.code==='unavailable'&&langs.length>1){langs.shift();stall('語音辨識還沒接上，請再按一次「繼續對談」。')}
     else{if(e.code==='unavailable'||e.code==='not_granted')dict=null;stall('語音辨識無法使用（'+why(e)+'）。'+(dict?'請再按一次「繼續對談」。':'可以先用打字對談。'))}
     return false});
@@ -162,15 +164,15 @@ function stall(t){listening=false;status(t);draw()}
 function srFail(code){srOK=false;srErr=code;stall(dict?`瀏覽器的語音辨識不能用（${code}）。請按「繼續對談」，改用另一種辨識。`:`瀏覽器無法把聲音轉成文字（${code}）。請用電腦版 Chrome 開啟，或先用打字對談。`)}
 function hearSR(){
   let quick=0,netErr=0;
-  const go=()=>{const me=sr=new SR(),t0=Date.now();let fin='';me.lang='zh-TW';me.continuous=!isMob;me.interimResults=true;
-    me.onresult=e=>{netErr=0;let a='',b='';for(const x of e.results)x.isFinal?a+=x[0].transcript:b+=x[0].transcript;fin=a;hasInterim=!!b.trim();if(!typed)put(base+a+b)};
+  const go=()=>{const me=sr=new SR(),t0=Date.now();let fin='',tail='';me.lang='zh-TW';me.continuous=!isMob;me.interimResults=true;
+    me.onresult=e=>{netErr=0;let a='',b='';for(const x of e.results)x.isFinal?a+=x[0].transcript:b+=x[0].transcript;fin=a;tail=b;hasInterim=!!b.trim();if(!typed)put(base+a+b)};
     me.onerror=e=>{if(['no-speech','aborted'].includes(e.error))return;
       if(e.error==='network'&&netErr<6){netErr++;return}
       if(srOK)srFail(e.error)};
-    me.onend=()=>{base=typed?$('draft').value:base+fin;hasInterim=false;
+    me.onend=()=>{base=typed?$('draft').value:base+fin+tail;hasInterim=false;
       if(listening&&srOK){quick=Date.now()-t0<700?quick+1:0;
         if(quick>8)srFail('一直中斷');
-        else setTimeout(()=>{if(listening&&srOK)try{go()}catch(e){srFail(e.name)}else fin2()},quick?Math.min(2000,250*quick):120)}
+        else setTimeout(()=>{if(listening&&srOK)try{go()}catch(e){srFail(e.name)}else fin2()},quick?Math.min(2000,250*quick):20)}
       else fin2()};
     const fin2=()=>{sr=null;srDone?.();srDone=null};
     me.start()};
@@ -194,6 +196,8 @@ $('draft').oninput=()=>{typed=!!$('draft').value};
 /* microphone level, end-of-speech and "is it hearing me" checks */
 let ac=null,an=null,buf=null,loud=0,peak=0,floor=0;
 function meter(){try{ac=new AudioContext();an=ac.createAnalyser();an.fftSize=1024;buf=new Float32Array(1024);ac.createMediaStreamSource(stream).connect(an);ac.resume()}catch{an=null}
+  const tk=stream.getAudioTracks()[0],show=()=>$('recT').textContent=tk?.muted?'錄音被手機或其他程式暫停了':'全程錄音中';
+  if(tk){tk.onmute=tk.onunmute=show;show()}
   $('micN').textContent='麥克風：'+(stream.getAudioTracks()[0]?.label||'預設')}
 setInterval(()=>{
   if(!live)return;const n=Date.now();let v=0;
@@ -204,10 +208,8 @@ setInterval(()=>{
   if(!listening){peak=0;return}
   peak=Math.max(peak,v);const gap=n-lastText;
   if($('draft').value.trim()){
-    const quietEnough=n-loud>(hasInterim?800:650);
-    const waitMs=hasInterim?2000:1400;
-    const capMs=hasInterim?3800:3200;
-    if(!typed&&gap>waitMs&&(quietEnough||gap>capMs))sendTurn();
+    /* a pause to think is not the end: wait for no new words and a quiet microphone; the cap is for noisy rooms */
+    if(!typed&&gap>(hasInterim?3200:2800)&&(n-loud>700||gap>8000))sendTurn();
     return;
   }
   if(n-since>7000&&an&&ac.state==='running')status(peak<.003?'麥克風沒有收到聲音。請確認麥克風沒有靜音，並在 Chrome 網址列左側的設定裡選對麥克風。':n-since>12000&&peak>.02?'有收到你的聲音，但還沒有轉成文字。Chrome 的辨識只聽系統預設的麥克風，請確認預設的是上面這一支。':'我在聽，請直接說話');
@@ -415,6 +417,8 @@ const boot=async d=>{
   if(tts){tts.onState?.(e=>ttsState=e.state);tts.onSound?.(e=>{drawn=e.drawn;sndOn=e.on});
     $('snd').hidden=false;Promise.resolve(tts.soundButton?.($('snd'))).then(d=>{$('snd').hidden=!d},()=>{$('snd').hidden=true})}
   if(perms&&SR)try{if(await perms.state('speech')==='unavailable')srOK=false}catch{}
+  /* phone browsers stop and restart their recognition after every phrase, which also cuts the recording */
+  if(isMob&&dict&&srOK){phoneDict=true;srOK=false}
   await load();
 };
 const hot=window.claude?.hot;hot?.snapshot?.(()=>({draft:$('draft').value}));
