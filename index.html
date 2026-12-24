@@ -23,6 +23,7 @@ main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);min-height:6
 #talk,#start{background:#fff;color:#a80f15;border:0;font-weight:700;font-size:19px;min-height:64px;padding:12px 34px;border-radius:40px;margin-top:20px}
 #talk.on{background:#ffd34d;color:#3a1500}
 #sheet .ghost{border-color:#ffffff90;margin-top:8px}
+#mic{width:min(260px,100%);margin-top:16px}#lv{height:12px;border-radius:6px;background:#ffffff40;overflow:hidden}#lv i{display:block;height:100%;width:0;background:#ffd34d}#mic small{font-size:14px;overflow-wrap:anywhere}
 #status{min-height:28px;margin:12px 0 0;max-width:34ch}
 #chat{padding:28px clamp(16px,3vw,40px);display:flex;flex-direction:column;gap:14px;max-width:820px}
 #turns{flex:1;overflow-y:auto;max-height:520px;display:flex;flex-direction:column;gap:12px}
@@ -45,7 +46,8 @@ textarea{width:100%;background:transparent;border:1px solid var(--line);border-r
 <h1>AI 語音工作日誌</h1>
 <div id="ym"></div><div id="num"></div><div id="wk"></div>
 <button id="start" disabled>開始今天的對談</button>
-<button id="talk" hidden>按一下說話</button>
+<div id="mic" hidden><small>全程錄音中</small><div id="lv"><i></i></div><small id="micN"></small></div>
+<button id="talk" hidden>繼續對談</button>
 <button id="end" class="ghost" hidden>結束並整理日誌</button>
 <p id="status" role="status">載入中…</p>
 </section>
@@ -54,7 +56,7 @@ textarea{width:100%;background:transparent;border:1px solid var(--line);border-r
 <div id="turns" aria-live="polite"></div>
 <div id="err" role="alert" hidden><span id="errT"></span> <button id="retry" hidden>重試</button></div>
 <div id="pend" class="row" hidden><span id="pendT"></span><button id="up">上傳到 Drive</button><button id="dl" hidden>下載錄音</button></div>
-<div id="box" hidden><textarea id="draft" rows="2" aria-label="你的話" placeholder="說話時文字會出現在這裡，也可以直接打字"></textarea><button id="send">送出</button></div>
+<div id="box" hidden><textarea id="draft" rows="2" aria-label="你的話" placeholder="你說的話會出現在這裡，也可以直接打字"></textarea><button id="send">送出</button></div>
 </section>
 </main>
 <div id="lower">
@@ -68,7 +70,7 @@ const $=i=>document.getElementById(i),FOLDER='AI 語音工作日誌',DRIVE='Goog
 const p2=n=>String(n).padStart(2,'0'),iso=d=>`${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`,hm=d=>p2(d.getHours())+p2(d.getMinutes());
 const use=n=>window.claude?.use?window.claude.use(n).catch(()=>null):Promise.resolve(null);
 const blank=d=>({date:d,turns:[],audios:[],log:'',docUrl:''});
-let today=iso(new Date()),days={},view=today,col=null,live=false,busy=false,listening=false,voice=true,loadFailed=false;
+let today=iso(new Date()),days={},view=today,col=null,live=false,busy=false,listening=false,speaking=false,typed=false,voice=true;
 let sample,tts,mcp,dl,dict,perms,stream=null,rec=null,chunks=[],pending=null,wq=Promise.resolve();
 const day=()=>days[view]||blank(view);
 const status=t=>$('status').textContent=t;
@@ -86,11 +88,11 @@ function draw(){
   const label=isT?'今天':`${d.getMonth()+1} 月 ${d.getDate()} 日`;
   $('chatT').textContent=label+'的對談';$('logT').textContent=label+'的工作日誌';
   $('start').hidden=live||!isT;$('start').textContent=D.turns.length?'繼續今天的對談':'開始今天的對談';
-  $('talk').hidden=!live||!canTalk();$('end').hidden=!live;$('box').hidden=!live;
-  $('talk').textContent=listening?'說完了，送出':'按一下說話';$('talk').classList.toggle('on',listening);
+  $('talk').hidden=!live||busy||listening||!(speaking||srOK||dict);$('end').hidden=!live;$('box').hidden=!live;
+  $('talk').textContent=speaking?'打斷，換我說':'繼續對談';$('mic').hidden=!live||!stream;$('talk').classList.toggle('on',listening);
   $('talk').disabled=$('send').disabled=$('end').disabled=busy;
   const T=$('turns');T.replaceChildren(...D.turns.map(t=>{const p=document.createElement('p');p.className='t '+t.r;p.textContent=t.t;return p}));
-  if(!D.turns.length){const p=document.createElement('p');p.className='t a';p.textContent=isT?'按「開始今天的對談」，我會問你今天的工作進度、心得，還有發生了什麼事。':'這一天沒有對談。';T.append(p)}
+  if(!D.turns.length){const p=document.createElement('p');p.className='t a';p.textContent=isT?'按「開始今天的對談」就會全程錄音，直接說話就好，直到你按「結束並整理日誌」。我會問你今天的工作進度、心得，還有發生了什麼事。':'這一天沒有對談。';T.append(p)}
   T.scrollTop=T.scrollHeight;
   drawLog(D.log);$('edit').hidden=!D.log||live;$('saveDoc').hidden=!D.log||!mcp||live;
   const F=$('files');F.replaceChildren();
@@ -130,36 +132,72 @@ const idb=(m,...a)=>new Promise(r=>{try{const q=indexedDB.open('vj',1);q.onupgra
   q.onsuccess=()=>{const t=q.result.transaction('r','readwrite').objectStore('r')[m](...a);t.onsuccess=()=>r(t.result);t.onerror=()=>r(null)}}catch{r(null)}});
 const keep=()=>{if(chunks.length){pending={date:rec.day,name:rec.name,mime:rec.mimeType,blob:new Blob(chunks,{type:rec.mimeType})};return idb('put',pending,'p')}};
 
-/* speech to text */
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let srOK=!!SR,sr=null,base='',srDone=null;
-const canTalk=()=>!!stream||srOK||!!dict;
-const put=t=>{$('draft').value=t.trimStart()};
-function hear(){
-  base=$('draft').value;
-  if(srOK){let fin='';const go=()=>{sr=new SR();sr.lang='zh-TW';sr.continuous=true;sr.interimResults=true;
-      sr.onresult=e=>{let a='',b='';for(const r of e.results)r.isFinal?a+=r[0].transcript:b+=r[0].transcript;fin=a;put(base+a+b)};
-      sr.onerror=e=>{if(/not-allowed|service-not|audio-capture|language/.test(e.error)){srOK=false;status(dict?'請再按一次「按一下說話」。':'無法把聲音轉成文字，錄音仍在進行，請用打字補充。')}};
-      sr.onend=()=>{if(listening&&srOK){base+=fin;fin='';try{go()}catch{}}else{srDone&&srDone();srDone=null;sr=null}};
-      sr.start()};
-    try{go()}catch{srOK=false}
-  }else if(dict)dict.start({language:'zh-TW'}).catch(e=>{if(e.code==='unavailable'||e.code==='not_granted')dict=null;status('語音轉文字無法使用（'+why(e)+'），請改用打字。')});
+/* speech to text: the browser's own recognition first, claude.ai dictation when that fails */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let srOK=!!SR,sr=null,srDone=null,srErr='',base='',part='',lastText=0,since=0;
+const put=t=>{t=t.trimStart();if(t!==$('draft').value){$('draft').value=t;lastText=Date.now()}};
+const langs=['zh-TW','zh',null];
+function dictStart(){ /* must run directly inside a click */
+  const l=langs[0];return dict.start(l?{language:l}:undefined).then(()=>true,e=>{
+    if(e.code==='unavailable'&&langs.length>1){langs.shift();stall('語音辨識還沒接上，請再按一次「繼續對談」。')}
+    else{if(e.code==='unavailable'||e.code==='not_granted')dict=null;stall('語音辨識無法使用（'+why(e)+'）。'+(dict?'請再按一次「繼續對談」。':'可以先用打字對談。'))}
+    return false});
 }
-async function unhear(){
+function stall(t){listening=false;status(t);draw()}
+function srFail(code){srOK=false;srErr=code;stall(dict?`瀏覽器的語音辨識不能用（${code}）。請按「繼續對談」，改用另一種辨識。`:`瀏覽器無法把聲音轉成文字（${code}）。請用電腦版 Chrome 開啟，或先用打字對談。`)}
+function hearSR(){
+  let quick=0;
+  const go=()=>{const me=sr=new SR(),t0=Date.now();let fin='';me.lang='zh-TW';me.continuous=true;me.interimResults=true;
+    me.onresult=e=>{let a='',b='';for(const x of e.results)x.isFinal?a+=x[0].transcript:b+=x[0].transcript;fin=a;if(!typed)put(base+a+b)};
+    me.onerror=e=>{if(!['no-speech','aborted'].includes(e.error)&&srOK)srFail(e.error)};
+    me.onend=()=>{base=typed?$('draft').value:base+fin;
+      if(listening&&srOK){quick=Date.now()-t0<700?quick+1:0;if(quick>4)srFail('一直中斷');else setTimeout(()=>{if(listening&&srOK)try{go()}catch(e){srFail(e.name)}else fin2()},150)}else fin2()};
+    const fin2=()=>{sr=null;srDone?.();srDone=null};
+    me.start()};
+  try{go()}catch(e){srFail(e.name)}
+}
+function listen(){
+  if(!live||busy||listening||speaking)return;
+  if(!srOK&&!dict?.active()){status(dict?'請按「繼續對談」開始聆聽。':stream?'無法把聲音轉成文字，可以先用打字對談。':'可以打字對談。');draw();return}
+  base=$('draft').value;part='';since=lastText=Date.now();listening=true;
+  status('我在聽，停頓一下就會自動送出');if(srOK)hearSR();draw();
+}
+async function quiet(){ if(!listening)return;listening=false;busy=true;draw();
   if(sr){const p=new Promise(r=>{srDone=r;setTimeout(r,2500)});try{sr.stop()}catch{}await p}
-  else if(dict?.active())await dict.stop().catch(()=>{});
-}
-$('talk').onclick=()=>{ if(listening)return sendTurn();
-  hush();fail('');listening=true;hear();if(rec?.state==='paused')rec.resume();else if(rec?.state==='inactive')rec.start();
-  status(stream?'錄音中…說完再按一次':'聆聽中…說完再按一次');draw()};
-async function quiet(){ if(!listening)return;listening=false;busy=true;draw();await unhear();
-  if(rec?.state==='recording'){await new Promise(r=>{rec.addEventListener('dataavailable',r,{once:true});rec.requestData();setTimeout(r,1500)});rec.pause();await keep()}
   busy=false}
+$('talk').onclick=async()=>{
+  if(speaking){hush();listen()}
+  else if(!srOK&&dict&&!dict.active()){status('正在接上語音辨識…');if(await dictStart())listen()}
+  else listen()};
+$('draft').oninput=()=>{typed=!!$('draft').value};
+
+/* microphone level, end-of-speech and "is it hearing me" checks */
+let ac=null,an=null,buf=null,loud=0,peak=0;
+function meter(){try{ac=new AudioContext();an=ac.createAnalyser();an.fftSize=1024;buf=new Float32Array(1024);ac.createMediaStreamSource(stream).connect(an);ac.resume()}catch{an=null}
+  $('micN').textContent='麥克風：'+(stream.getAudioTracks()[0]?.label||'預設')}
+setInterval(()=>{
+  if(!live)return;const n=Date.now();let v=0;
+  if(an){an.getFloatTimeDomainData(buf);v=Math.sqrt(buf.reduce((a,x)=>a+x*x,0)/buf.length);$('lv').firstChild.style.width=Math.min(100,v*600)+'%'}
+  if(v>.02)loud=n;
+  if(!listening){peak=0;return}
+  peak=Math.max(peak,v);const gap=n-lastText;
+  if($('draft').value.trim()){if(!typed&&gap>2500&&(n-loud>800||gap>6000))sendTurn();return}
+  if(n-since>7000&&an&&ac.state==='running')status(peak<.003?'麥克風沒有收到聲音。請確認麥克風沒有靜音，並在 Chrome 網址列左側的設定裡選對麥克風。':n-since>12000&&peak>.02?'有收到你的聲音，但還沒有轉成文字。Chrome 的辨識只聽系統預設的麥克風，請確認預設的是上面這一支。':'我在聽，請直接說話');
+},150);
 
 /* speaking */
-function hush(){try{tts?.stop()}catch{}try{speechSynthesis.cancel()}catch{}}
-function say(t){if(!voice)return;const local=()=>{try{const u=new SpeechSynthesisUtterance(t);u.lang='zh-TW';speechSynthesis.speak(u)}catch{}};
-  if(tts)tts.speak(t).catch(e=>{if(['not_granted','unavailable','upstream_error'].includes(e?.code))local()});else local()}
-$('voice').onclick=()=>{voice=!voice;if(!voice)hush();$('voice').textContent='AI 語音：'+(voice?'開':'關');$('voice').setAttribute('aria-pressed',voice)};
+let turn=0,skip=null;
+function hush(){turn++;speaking=false;skip?.();skip=null;try{tts?.stop()}catch{}try{speechSynthesis.cancel()}catch{}}
+const local=t=>new Promise(r=>{try{const u=new SpeechSynthesisUtterance(t);u.lang='zh-TW';u.onend=u.onerror=r;speechSynthesis.speak(u);setTimeout(r,4000+t.length*400)}catch{r()}});
+async function say(t){ /* speak, then listen again without a click */
+  hush();const me=turn;
+  if(voice){speaking=true;status('AI 說話中…');draw();
+    const d=dict?.active();
+    await Promise.race([new Promise(r=>skip=r),tts&&!d?tts.speak(t).catch(()=>me===turn?local(t):0):local(t)]);
+    if(me!==turn)return;
+    await new Promise(r=>setTimeout(r,d?1200:300));if(me!==turn)return;speaking=false}
+  listen();draw();
+}
+$('voice').onclick=()=>{voice=!voice;$('voice').textContent='AI 語音：'+(voice?'開':'關');$('voice').setAttribute('aria-pressed',voice);if(!voice&&speaking){hush();listen()}};
 
 /* conversation */
 const add=(r,t)=>{(days[today]||=blank(today)).turns.push({r,t,at:new Date().toISOString()});save(today);draw()};
@@ -172,24 +210,25 @@ const RULES=()=>`你是使用者的工作日誌訪談夥伴，用台灣的繁體
 前一份日誌：
 ${lastLog()}`;
 $('start').onclick=async()=>{
+  const viaDict=!srOK&&dict&&!dict.active()?dictStart():null;
   fail('');const n=iso(new Date());if(n!==today)today=n;view=today;closeEd();busy=true;$('start').disabled=true;
   if(pending&&mcp){status('先上傳上次的錄音…');await upload()}
-  if(pending){status('');busy=false;$('start').disabled=false;draw();fail('上次的錄音還沒存好。請先上傳或下載，再開始新的對談。',null);return}
+  if(pending){status('');busy=false;$('start').disabled=false;dict?.stop().catch(()=>{});draw();fail('上次的錄音還沒存好。請先上傳或下載，再開始新的對談。',null);return}
   status('正在開啟麥克風。第一次允許後頁面會重新載入，請再按一次開始。');
   try{if(perms)await perms.request(SR?['microphone','speech']:['microphone'])}catch{}
-  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}catch{stream=null}
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true}})}catch{stream=null}
   if(stream&&window.MediaRecorder){const m=['audio/webm;codecs=opus','audio/mp4'].find(x=>MediaRecorder.isTypeSupported(x));
     rec=new MediaRecorder(stream,{...(m&&{mimeType:m}),audioBitsPerSecond:24000});chunks=[];
-    rec.day=today;rec.name=`錄音 ${today} ${hm(new Date())}`;rec.ondataavailable=e=>e.data.size&&chunks.push(e.data)}
-  live=true;busy=false;$('start').disabled=false;
-  status(stream?'麥克風已就緒，按一下就能說話':'這個視窗不能錄音，可以打字對談。要錄音請用電腦版 Chrome 開啟。');
+    rec.day=today;rec.name=`錄音 ${today} ${hm(new Date())}`;rec.ondataavailable=e=>{if(e.data.size){chunks.push(e.data);keep()}};rec.start(20000)}
+  if(stream)meter();await viaDict;typed=false;live=true;busy=false;$('start').disabled=false;
+  if(!stream)fail('沒有取得麥克風，這次不會錄音。請允許 claude.ai 使用麥克風，並用電腦版 Chrome 開啟；也可以先打字對談。');
   const D=days[today];
-  if(!D?.turns.length){const q='今天辛苦了。先聊聊工作吧，今天主要做了哪些事，進度到哪裡了？';add('a',q);say(q)}else{draw();if(D.turns.at(-1).r==='u')reply()}
+  if(!D?.turns.length){const q='今天辛苦了。先聊聊工作吧，今天主要做了哪些事，進度到哪裡了？';add('a',q);say(q)}else if(D.turns.at(-1).r==='u')reply();else say('我們接著聊。'+D.turns.at(-1).t)
 };
 async function sendTurn(){
-  if(busy)return;await quiet();const t=$('draft').value.trim();
-  if(!t){status('沒有聽到內容，再說一次或直接打字。');draw();return}
-  $('draft').value='';add('u',t);reply();
+  if(busy)return;hush();await quiet();const t=$('draft').value.trim();
+  if(!t){typed=false;listen();draw();return}
+  $('draft').value='';typed=false;add('u',t);reply();
 }
 $('send').onclick=sendTurn;
 $('draft').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendTurn()}};
@@ -206,7 +245,7 @@ async function reply(){
 $('end').onclick=async()=>{
   hush();fail('');await quiet();const t=$('draft').value.trim();if(t){$('draft').value='';add('u',t)}
   if(rec&&rec.state!=='inactive'){await new Promise(r=>{rec.onstop=r;rec.stop()});await keep()}
-  stream?.getTracks().forEach(x=>x.stop());stream=null;rec=null;chunks=[];live=false;draw();
+  stream?.getTracks().forEach(x=>x.stop());stream=null;rec=null;chunks=[];live=false;typed=false;dict?.stop().catch(()=>{});ac?.close();ac=an=null;draw();
   if(pending&&mcp){status('正在把錄音存到 Google Drive…');await upload()}
   if(days[today]?.turns.some(t=>t.r==='u'))await makeLog();else{status('今天還沒有內容可以整理。')}
 };
@@ -262,8 +301,8 @@ addEventListener('beforeunload',e=>{if(listening)e.preventDefault()});
 const boot=async d=>{
   if(d?.draft)$('draft').value=d.draft;draw();pending=await idb('get','p')||null;
   [sample,tts,mcp,dl,dict,perms]=await Promise.all(['sample','tts','mcp','downloads','dictation','permissions'].map(use));
-  if(dict){let part='';const show=()=>put(base+part);dict.onPartial(e=>{part=e.text;show()});dict.onFinal(e=>{base+=e.text;part='';show()});
-    dict.onState(e=>{if(e.state==='idle'&&listening&&!srOK&&e.reason!=='stopped')quiet().then(()=>{status('聆聽已停止，可以送出或再按一次說話。');draw()})})}
+  if(dict){dict.onPartial(e=>{part=e.text;if(listening&&!srOK&&!typed)put(base+part)});dict.onFinal(e=>{if(!listening||srOK)return;base+=e.text;part='';if(!typed)put(base)});
+    dict.onState(e=>{if(e.state==='idle'&&listening&&!srOK)quiet().then(()=>{status('聆聽已停止，按「繼續對談」接著說。');draw()})})}
   if(perms&&SR)try{if(await perms.state('speech')==='unavailable')srOK=false}catch{}
   await load();
 };
