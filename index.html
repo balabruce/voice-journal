@@ -106,7 +106,7 @@ function draw(){
   $('talk').textContent=speaking?'打斷，換我說':'繼續對談';$('mic').hidden=!live||!stream;$('talk').classList.toggle('on',listening);
   $('talk').disabled=$('send').disabled=$('end').disabled=busy;
   const T=$('turns');T.replaceChildren(...D.turns.map(t=>{const p=document.createElement('p');p.className='t '+t.r;p.textContent=t.t;return p}));
-  if(!D.turns.length){const p=document.createElement('p');p.className='t a';p.textContent=isT?'開啟後會自動開始全程錄音與免按鈕語音問答，直接說話、停頓一下就會自動送出；聊完直接說「今天就到這裡，幫我整理日誌」就會自動存檔。':'這一天沒有對談。';T.append(p)}
+  if(!D.turns.length){const p=document.createElement('p');p.className='t a';p.textContent=isT?'按「開始今天的對談」才會開始錄音。之後直接說話、停頓一下就會自動送出；聊完直接說「今天就到這裡，幫我整理日誌」就會自動存檔。':'這一天沒有對談。';T.append(p)}
   T.scrollTop=T.scrollHeight;
   drawLog(D.log);$('edit').hidden=!D.log||live;$('saveDoc').hidden=!D.log||!mcp||live;
   const F=$('files');F.replaceChildren();
@@ -138,7 +138,7 @@ async function load(){
     status(col?'':'目前無法保存對談，關閉頁面後內容會消失。');
     $('start').disabled=!sample;
     if(!sample)status('這個視窗無法使用 AI，請在 claude.ai 登入後開啟。');
-    else if(!pending&&!live&&!starting)setTimeout(()=>startSession(true),150);
+    else if(resumeStart()&&!live&&!starting)setTimeout(()=>startSession(true),150);
   }catch(e){status('');fail('讀不到過去的日誌：'+why(e),load)}
   draw();
 }
@@ -290,19 +290,15 @@ const RULES=()=>`你是使用者的工作日誌訪談夥伴，全程免按鈕以
 語音轉文字可能有錯字，請依上下文理解。
 前一份日誌：
 ${lastLog()}`;
+/* recording starts only from the start button; auto is just the reload that follows the first microphone permission */
+const resumeStart=()=>{try{const v=sessionStorage.getItem('vj_auto')==='1';sessionStorage.removeItem('vj_auto');return v}catch{return false}};
 async function startSession(auto=false){
   if(live||starting||!sample)return;
   starting=true;clearTap();
-  let fromReload=false;
-  try{fromReload=sessionStorage.getItem('vj_auto')==='1';if(fromReload)sessionStorage.removeItem('vj_auto')}catch{}
   const viaDict=!auto&&!srOK&&dict&&!dict.active()?dictStart():null;
   fail('');const n=iso(new Date());if(n!==today)today=n;view=today;closeEd();busy=true;$('start').disabled=true;
   if(pending&&mcp){status('先上傳上次的錄音…');await upload()}
   if(pending){status('');busy=false;starting=false;$('start').disabled=false;dict?.stop().catch(()=>{});draw();fail('上次的錄音還沒存好。請先上傳或下載，再開始新的對談。',null);return}
-  if(auto&&!fromReload&&perms){
-    const ms=await perms.state('microphone').catch(()=>null);
-    if(ms&&ms!=='granted'){busy=false;starting=false;$('start').disabled=false;draw();armTap('點一下畫面任何地方，即可自動開啟麥克風並開始免按鈕對談',()=>startSession(false));return}
-  }
   if(!auto){
     status('正在開啟麥克風。第一次允許後頁面會重新載入，並自動繼續開始。');
     try{if(perms){try{sessionStorage.setItem('vj_auto','1')}catch{}await perms.request(SR?['microphone','speech']:['microphone']);try{sessionStorage.removeItem('vj_auto')}catch{}}}catch{try{sessionStorage.removeItem('vj_auto')}catch{}}
@@ -310,7 +306,7 @@ async function startSession(auto=false){
   try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:true}})}catch{stream=null}
   if(auto&&!stream){
     busy=false;starting=false;$('start').disabled=false;draw();
-    armTap('瀏覽器需要你點一下畫面來啟用麥克風，點任一處即可開始免按鈕對談',()=>startSession(false));
+    status('麥克風還沒開啟，請再按一次開始。');
     return;
   }
   if(stream&&window.MediaRecorder){const m=['audio/webm;codecs=opus','audio/mp4','audio/webm','audio/aac'].find(x=>MediaRecorder.isTypeSupported(x));
