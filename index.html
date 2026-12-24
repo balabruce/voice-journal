@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 語音工作日誌</title>
+<meta name="claude:search" content="A daily voice work journal in Traditional Chinese. The person talks with Claude about work progress, reflections and events; the page records their voice, saves the recording to Google Drive and writes a daily work log. Looks like a red tear-off wall calendar beside a chat. Also called 工作日誌, 語音日記, voice diary.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@700;900&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#191413);--ink:light-dark(#1d1917,#f5eeea);--soft:light-dark(#655b56,#b9aba4);--line:light-dark(#e2d9d5,#40332f);--red:light-dark(#c4161c,#8f1217);--link:light-dark(#b01217,#ff9a92);--mine:light-dark(#fbe9e6,#3b1f1c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Noto Serif TC","Songti TC",serif;line-height:1.3;margin:0}
+h2{font-size:26px}h3{font-size:18px;margin:20px 0 4px}
+button,textarea{font:inherit;color:inherit}
+button{min-height:44px;padding:8px 18px;border:1px solid var(--line);border-radius:6px;background:none;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #e9a100;outline-offset:2px}
+a{color:var(--link)}
+main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);min-height:620px}
+#sheet{background:var(--red);color:#fff;padding:28px 24px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px}
+#sheet h1{font-size:20px}
+#num{font:900 clamp(120px,21vw,250px)/1 "Noto Serif TC",serif;margin:8px 0}
+#ym,#wk{font-size:19px;font-weight:500}
+#talk,#start{background:#fff;color:#a80f15;border:0;font-weight:700;font-size:19px;min-height:64px;padding:12px 34px;border-radius:40px;margin-top:20px}
+#talk.on{background:#ffd34d;color:#3a1500}
+#sheet .ghost{border-color:#ffffff90;margin-top:8px}
+#status{min-height:28px;margin:12px 0 0;max-width:34ch}
+#chat{padding:28px clamp(16px,3vw,40px);display:flex;flex-direction:column;gap:14px;max-width:820px}
+#turns{flex:1;overflow-y:auto;max-height:520px;display:flex;flex-direction:column;gap:12px}
+.t{max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.t.u{align-self:flex-end;background:var(--mine);padding:10px 14px;border-radius:10px}
+.t.a{font-size:18px}
+#box{display:flex;gap:8px;align-items:flex-end}
+textarea{width:100%;background:transparent;border:1px solid var(--line);border-radius:6px;padding:10px;resize:vertical}
+#err{border:1px solid var(--link);border-radius:6px;padding:10px 14px;margin:0}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.soft{color:var(--soft)}
+#lower{border-top:6px solid var(--red);display:grid;grid-template-columns:minmax(0,7fr) minmax(0,3fr);gap:40px;padding:32px clamp(16px,4vw,48px) 56px;max-width:1240px;margin:auto}
+#log{max-width:70ch}#log p{margin:4px 0;overflow-wrap:anywhere}#log li{overflow-wrap:anywhere}#log ul{margin:4px 0;padding-inline-start:22px}
+#days button{display:block;width:100%;text-align:start;border-width:0 0 1px;border-radius:0;padding:10px 4px}
+#days button[aria-current=true]{font-weight:700;color:var(--link)}
+@media(max-width:700px){main,#lower{grid-template-columns:minmax(0,1fr)}main{min-height:0}#num{font-size:112px}#sheet{padding:18px}#turns{max-height:55vh}}
+</style></head><body>
+<main>
+<section id="sheet">
+<h1>AI 語音工作日誌</h1>
+<div id="ym"></div><div id="num"></div><div id="wk"></div>
+<button id="start" disabled>開始今天的對談</button>
+<button id="talk" hidden>按一下說話</button>
+<button id="end" class="ghost" hidden>結束並整理日誌</button>
+<p id="status" role="status">載入中…</p>
+</section>
+<section id="chat" aria-label="對談">
+<div class="row" style="justify-content:space-between"><h2 id="chatT">今天的對談</h2><button id="voice" aria-pressed="true">AI 語音：開</button></div>
+<div id="turns" aria-live="polite"></div>
+<div id="err" role="alert" hidden><span id="errT"></span> <button id="retry" hidden>重試</button></div>
+<div id="pend" class="row" hidden><span id="pendT"></span><button id="up">上傳到 Drive</button><button id="dl" hidden>下載錄音</button></div>
+<div id="box" hidden><textarea id="draft" rows="2" aria-label="你的話" placeholder="說話時文字會出現在這裡，也可以直接打字"></textarea><button id="send">送出</button></div>
+</section>
+</main>
+<div id="lower">
+<section><div class="row"><h2 id="logT">今天的工作日誌</h2><button id="edit" hidden>修改</button><button id="saveDoc" hidden>存到 Drive</button></div>
+<div id="log"></div><textarea id="logEd" rows="18" aria-label="修改日誌" hidden></textarea><div id="files"></div></section>
+<nav aria-label="過去的日誌"><h2>過去的日誌</h2><div id="days"></div></nav>
+</div>
+<script>
+{
+const $=i=>document.getElementById(i),FOLDER='AI 語音工作日誌',DRIVE='Google Drive';
+const p2=n=>String(n).padStart(2,'0'),iso=d=>`${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`,hm=d=>p2(d.getHours())+p2(d.getMinutes());
+const use=n=>window.claude?.use?window.claude.use(n).catch(()=>null):Promise.resolve(null);
+const blank=d=>({date:d,turns:[],audios:[],log:'',docUrl:''});
+let today=iso(new Date()),days={},view=today,col=null,live=false,busy=false,listening=false,voice=true,loadFailed=false;
+let sample,tts,mcp,dl,dict,perms,stream=null,rec=null,chunks=[],pending=null,wq=Promise.resolve();
+const day=()=>days[view]||blank(view);
+const status=t=>$('status').textContent=t;
+let retryFn=null;
+const fail=(t,fn)=>{$('err').hidden=!t;$('errT').textContent=t||'';retryFn=fn||null;$('retry').hidden=!fn};
+$('retry').onclick=()=>{const f=retryFn;fail('');f&&f()};
+const why=e=>({not_granted:'尚未授權',rate_limited:'使用太頻繁，請稍等一下',server_not_connected:'尚未連接 Google Drive'})[e?.code]||e?.message||String(e);
+
+/* drawing */
+function draw(){
+  const d=new Date(view+'T00:00'),D=day(),isT=view===today;
+  $('ym').textContent=`${d.getFullYear()} 年 ${d.getMonth()+1} 月`;$('num').textContent=d.getDate();
+  let lunar='';try{lunar='　農曆'+new Intl.DateTimeFormat('zh-TW-u-ca-chinese',{month:'long',day:'numeric'}).format(d)}catch{}
+  $('wk').textContent='星期'+'日一二三四五六'[d.getDay()]+lunar;
+  const label=isT?'今天':`${d.getMonth()+1} 月 ${d.getDate()} 日`;
+  $('chatT').textContent=label+'的對談';$('logT').textContent=label+'的工作日誌';
+  $('start').hidden=live||!isT;$('start').textContent=D.turns.length?'繼續今天的對談':'開始今天的對談';
+  $('talk').hidden=!live||!canTalk();$('end').hidden=!live;$('box').hidden=!live;
+  $('talk').textContent=listening?'說完了，送出':'按一下說話';$('talk').classList.toggle('on',listening);
+  $('talk').disabled=$('send').disabled=$('end').disabled=busy;
+  const T=$('turns');T.replaceChildren(...D.turns.map(t=>{const p=document.createElement('p');p.className='t '+t.r;p.textContent=t.t;return p}));
+  if(!D.turns.length){const p=document.createElement('p');p.className='t a';p.textContent=isT?'按「開始今天的對談」，我會問你今天的工作進度、心得，還有發生了什麼事。':'這一天沒有對談。';T.append(p)}
+  T.scrollTop=T.scrollHeight;
+  drawLog(D.log);$('edit').hidden=!D.log||live;$('saveDoc').hidden=!D.log||!mcp||live;
+  const F=$('files');F.replaceChildren();
+  const link=(u,t)=>{if(!/^https:\/\//.test(u))return;const p=document.createElement('p'),a=document.createElement('a');a.href=u;a.textContent=t;a.target='_blank';a.rel='noopener';p.append(a);F.append(p)};
+  if(D.docUrl)link(D.docUrl,'在 Google 文件開啟日誌');D.audios.forEach(a=>link(a.url,'錄音：'+a.name));
+  const L=Object.keys(days).filter(k=>k!==today).sort().reverse();
+  $('days').replaceChildren(...[today,...L].map(k=>{const b=document.createElement('button');b.textContent=k===today?'今天':k.replaceAll('-','／');b.setAttribute('aria-current',k===view);b.disabled=live;b.onclick=()=>{closeEd();view=k;draw()};return b}));
+  $('pend').hidden=!pending||live;if(pending)$('pendT').textContent=`${pending.date} 的錄音還沒存到 Drive。`;
+  $('dl').hidden=!dl;$('up').hidden=!mcp;
+}
+function drawLog(s){
+  const L=$('log');L.replaceChildren();let ul=null;
+  if(!s){const p=document.createElement('p');p.className='soft';p.textContent=view===today?'對談結束後，日誌會整理在這裡。':'這一天沒有日誌。';L.append(p);return}
+  for(const l of s.split('\n')){if(!l.trim())continue;const h=l.match(/^#+\s*(.+)/),b=l.match(/^\s*[-*•]\s+(.+)/);
+    if(b){if(!ul){ul=document.createElement('ul');L.append(ul)}const e=document.createElement('li');e.textContent=b[1];ul.append(e)}
+    else{ul=null;const e=document.createElement(h?'h3':'p');e.textContent=h?h[1]:l;L.append(e)}}
+}
+
+/* storage: one private document per day */
+function save(d){if(!col)return;const c=JSON.parse(JSON.stringify(days[d]));wq=wq.then(()=>col.doc(d).set(c)).catch(e=>fail('日誌沒有存成功：'+why(e),()=>save(d)))}
+async function load(){
+  $('start').disabled=true;status('載入中…');
+  try{
+    const [db,user]=await Promise.all([use('db'),use('user')]);const id=user&&await user.id();
+    if(db&&id){const c=db.collection('data/users/'+id);
+      const s=await Promise.race([c.get(),new Promise((_,r)=>setTimeout(()=>r(Error('讀取逾時')),15000))]);
+      if(s.metadata?.fromCache&&!s.docs.length)throw Error('目前讀不到雲端資料');
+      s.docs.forEach(x=>{const v=x.data();if(v?.date)days[v.date]={...blank(v.date),...JSON.parse(JSON.stringify(v))}});col=c}
+    status(col?'':'目前無法保存對談，關閉頁面後內容會消失。');
+    $('start').disabled=!sample;if(!sample)status('這個視窗無法使用 AI，請在 claude.ai 登入後開啟。');
+  }catch(e){status('');fail('讀不到過去的日誌：'+why(e),load)}
+  draw();
+}
+
+/* unsent recording survives a closed tab */
+const idb=(m,...a)=>new Promise(r=>{try{const q=indexedDB.open('vj',1);q.onupgradeneeded=()=>q.result.createObjectStore('r');q.onerror=()=>r(null);
+  q.onsuccess=()=>{const t=q.result.transaction('r','readwrite').objectStore('r')[m](...a);t.onsuccess=()=>r(t.result);t.onerror=()=>r(null)}}catch{r(null)}});
+const keep=()=>{if(chunks.length){pending={date:rec.day,name:rec.name,mime:rec.mimeType,blob:new Blob(chunks,{type:rec.mimeType})};return idb('put',pending,'p')}};
+
+/* speech to text */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;let srOK=!!SR,sr=null,base='',srDone=null;
+const canTalk=()=>!!stream||srOK||!!dict;
+const put=t=>{$('draft').value=t.trimStart()};
+function hear(){
+  base=$('draft').value;
+  if(srOK){let fin='';const go=()=>{sr=new SR();sr.lang='zh-TW';sr.continuous=true;sr.interimResults=true;
+      sr.onresult=e=>{let a='',b='';for(const r of e.results)r.isFinal?a+=r[0].transcript:b+=r[0].transcript;fin=a;put(base+a+b)};
+      sr.onerror=e=>{if(/not-allowed|service-not|audio-capture|language/.test(e.error)){srOK=false;status(dict?'請再按一次「按一下說話」。':'無法把聲音轉成文字，錄音仍在進行，請用打字補充。')}};
+      sr.onend=()=>{if(listening&&srOK){base+=fin;fin='';try{go()}catch{}}else{srDone&&srDone();srDone=null;sr=null}};
+      sr.start()};
+    try{go()}catch{srOK=false}
+  }else if(dict)dict.start({language:'zh-TW'}).catch(e=>{if(e.code==='unavailable'||e.code==='not_granted')dict=null;status('語音轉文字無法使用（'+why(e)+'），請改用打字。')});
+}
+async function unhear(){
+  if(sr){const p=new Promise(r=>{srDone=r;setTimeout(r,2500)});try{sr.stop()}catch{}await p}
+  else if(dict?.active())await dict.stop().catch(()=>{});
+}
+$('talk').onclick=()=>{ if(listening)return sendTurn();
+  hush();fail('');listening=true;hear();if(rec?.state==='paused')rec.resume();else if(rec?.state==='inactive')rec.start();
+  status(stream?'錄音中…說完再按一次':'聆聽中…說完再按一次');draw()};
+async function quiet(){ if(!listening)return;listening=false;busy=true;draw();await unhear();
+  if(rec?.state==='recording'){await new Promise(r=>{rec.addEventListener('dataavailable',r,{once:true});rec.requestData();setTimeout(r,1500)});rec.pause();await keep()}
+  busy=false}
+
+/* speaking */
+function hush(){try{tts?.stop()}catch{}try{speechSynthesis.cancel()}catch{}}
+function say(t){if(!voice)return;const local=()=>{try{const u=new SpeechSynthesisUtterance(t);u.lang='zh-TW';speechSynthesis.speak(u)}catch{}};
+  if(tts)tts.speak(t).catch(e=>{if(['not_granted','unavailable','upstream_error'].includes(e?.code))local()});else local()}
+$('voice').onclick=()=>{voice=!voice;if(!voice)hush();$('voice').textContent='AI 語音：'+(voice?'開':'關');$('voice').setAttribute('aria-pressed',voice)};
+
+/* conversation */
+const add=(r,t)=>{(days[today]||=blank(today)).turns.push({r,t,at:new Date().toISOString()});save(today);draw()};
+const lastLog=()=>{const k=Object.keys(days).filter(k=>k<today&&days[k].log).sort().pop();return k?`${k} 的日誌：\n${days[k].log.slice(0,2500)}`:'（沒有）'};
+const RULES=()=>`你是使用者的工作日誌訪談夥伴，用台灣的繁體中文口語對談，回覆會被唸出來。今天是 ${today}。
+每次先用一句話回應對方說的重點，再問一個問題，總共不超過 80 字，不用條列、符號或表情。
+聊天過程要慢慢問到：今天的工作進度、遇到的困難、工作心得、今天發生的事、明天的計畫。已經談過的不要重問，值得深入的就追問細節。
+如果前一份日誌有待辦或計畫，自然地問後續。全部談過後，告訴對方可以按「結束並整理日誌」。
+語音轉文字可能有錯字，請依上下文理解。
+前一份日誌：
+${lastLog()}`;
+$('start').onclick=async()=>{
+  fail('');const n=iso(new Date());if(n!==today)today=n;view=today;closeEd();busy=true;$('start').disabled=true;
+  if(pending&&mcp){status('先上傳上次的錄音…');await upload()}
+  if(pending){status('');busy=false;$('start').disabled=false;draw();fail('上次的錄音還沒存好。請先上傳或下載，再開始新的對談。',null);return}
+  status('正在開啟麥克風。第一次允許後頁面會重新載入，請再按一次開始。');
+  try{if(perms)await perms.request(SR?['microphone','speech']:['microphone'])}catch{}
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}catch{stream=null}
+  if(stream&&window.MediaRecorder){const m=['audio/webm;codecs=opus','audio/mp4'].find(x=>MediaRecorder.isTypeSupported(x));
+    rec=new MediaRecorder(stream,{...(m&&{mimeType:m}),audioBitsPerSecond:24000});chunks=[];
+    rec.day=today;rec.name=`錄音 ${today} ${hm(new Date())}`;rec.ondataavailable=e=>e.data.size&&chunks.push(e.data)}
+  live=true;busy=false;$('start').disabled=false;
+  status(stream?'麥克風已就緒，按一下就能說話':'這個視窗不能錄音，可以打字對談。要錄音請用電腦版 Chrome 開啟。');
+  const D=days[today];
+  if(!D?.turns.length){const q='今天辛苦了。先聊聊工作吧，今天主要做了哪些事，進度到哪裡了？';add('a',q);say(q)}else{draw();if(D.turns.at(-1).r==='u')reply()}
+};
+async function sendTurn(){
+  if(busy)return;await quiet();const t=$('draft').value.trim();
+  if(!t){status('沒有聽到內容，再說一次或直接打字。');draw();return}
+  $('draft').value='';add('u',t);reply();
+}
+$('send').onclick=sendTurn;
+$('draft').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendTurn()}};
+async function reply(){
+  busy=true;status('思考中…');draw();
+  try{
+    const m=days[today].turns.map(t=>({role:t.r==='u'?'user':'assistant',content:t.t}));
+    const r=await sample([{role:'user',content:RULES()+'\n\n請開始訪談。'},...m],{cache:false});
+    busy=false;status('');const t=r.text.trim();add('a',t);say(t);
+  }catch(e){busy=false;status('');draw();fail('AI 沒有回應：'+why(e),reply)}
+}
+
+/* finish: recording to Drive, then the log */
+$('end').onclick=async()=>{
+  hush();fail('');await quiet();const t=$('draft').value.trim();if(t){$('draft').value='';add('u',t)}
+  if(rec&&rec.state!=='inactive'){await new Promise(r=>{rec.onstop=r;rec.stop()});await keep()}
+  stream?.getTracks().forEach(x=>x.stop());stream=null;rec=null;chunks=[];live=false;draw();
+  if(pending&&mcp){status('正在把錄音存到 Google Drive…');await upload()}
+  if(days[today]?.turns.some(t=>t.r==='u'))await makeLog();else{status('今天還沒有內容可以整理。')}
+};
+async function makeLog(){
+  $('start').disabled=true;status('正在整理今天的日誌…');const D=days[today];
+  try{
+    const r=await sample(`把以下對談整理成 ${today} 的工作日誌，用台灣的繁體中文，以第一人稱書寫。只寫對談中提到的事，不要補充或猜測；明顯的語音辨識錯字請依上下文修正。
+格式：每段以「## 標題」開頭，條列用「- 」。依序為：## 今日摘要（兩三句）、## 工作進度、## 遇到的困難、## 工作心得、## 今天發生的事、## 明天計畫。沒談到的段落省略。只輸出日誌。
+${D.log?`\n今天稍早的版本（使用者可能修改過，請保留其內容並補上新的部分）：\n${D.log}\n`:''}
+對談：
+${D.turns.map(t=>(t.r==='u'?'我：':'AI：')+t.t).join('\n')}`,{cache:false,onText:({text})=>{if(view===today)drawLog(text)}});
+    if(r.truncated)throw Error('日誌內容不完整');
+    D.log=r.text.trim();save(today);draw();
+    if(mcp)await saveDoc(today);else status('日誌整理好了。連接 Google Drive 後可以存檔。');
+  }catch(e){status('');draw();fail('日誌沒有整理完成：'+why(e),makeLog)}
+  $('start').disabled=false;
+}
+
+/* Google Drive */
+let folder=null;
+const pay=r=>{let p=r.payload;if(typeof p==='string')try{p=JSON.parse(p)}catch{}return p||{}};
+const fid=p=>{const i=p.id||p.file?.id;if(!i)throw Error('Google Drive 沒有回傳檔案編號');return i};
+const getFolder=()=>folder||=(async()=>{const T='application/vnd.google-apps.folder';
+  const s=pay(await mcp.callTool(DRIVE,'search_files',{query:`title = '${FOLDER}' and mimeType = '${T}' and owner = 'me'`,pageSize:1,excludeContentSnippets:true}));
+  return s.files?.[0]?.id||fid(pay(await mcp.callTool(DRIVE,'create_file',{title:FOLDER,contentMimeType:T})))})().catch(e=>{folder=null;throw e});
+async function upload(){
+  const P=pending;if(!P)return;
+  try{
+    const b64=await new Promise((r,j)=>{const f=new FileReader();f.onload=()=>r(f.result.slice(f.result.indexOf('base64,')+7));f.onerror=j;f.readAsDataURL(P.blob)});
+    const m=P.mime.split(';')[0]||'audio/webm',name=P.name+(m.includes('mp4')?'.m4a':'.webm');
+    const id=fid(pay(await mcp.callTool(DRIVE,'create_file',{title:name,parentId:await getFolder(),contentMimeType:m,base64Content:b64,disableConversionToGoogleType:true})));
+    (days[P.date]||=blank(P.date)).audios.push({name,url:`https://drive.google.com/file/d/${encodeURIComponent(id)}/view`});save(P.date);
+    pending=null;await idb('delete','p');status('錄音已存到 Google Drive。');
+  }catch(e){status('');fail('錄音沒有存到 Drive：'+why(e)+'。錄音還保留在這個瀏覽器裡。')}
+  draw();
+}
+$('up').onclick=async()=>{$('up').disabled=true;fail('');status('上傳中…');await upload();$('up').disabled=false};
+$('dl').onclick=()=>dl.save({filename:pending.name+(pending.mime.includes('mp4')?'.m4a':'.webm'),data:pending.blob}).then(async()=>{pending=null;await idb('delete','p');fail('');draw()}).catch(e=>fail('沒有下載：'+why(e)));
+async function saveDoc(d){
+  const D=days[d];$('saveDoc').disabled=true;status('正在把日誌存到 Google Drive…');
+  try{
+    const body=`${d} 工作日誌\n\n${D.log.replace(/^#+\s*(.+)$/gm,'【$1】')}\n\n${D.audios.map(a=>`錄音：${a.name}\n${a.url}`).join('\n')}\n\n【對談逐字稿】\n${D.turns.map(t=>(t.r==='u'?'我：':'AI：')+t.t).join('\n')}`;
+    const id=fid(pay(await mcp.callTool(DRIVE,'create_file',{title:`工作日誌 ${d}${D.docUrl?'（'+hm(new Date())+' 更新）':''}`,parentId:await getFolder(),contentMimeType:'text/plain',textContent:body})));
+    D.docUrl=`https://docs.google.com/document/d/${encodeURIComponent(id)}/edit`;save(d);status('日誌已存到 Google Drive。');
+  }catch(e){status('');fail('日誌沒有存到 Drive：'+why(e),()=>saveDoc(d))}
+  $('saveDoc').disabled=false;draw();
+}
+$('saveDoc').onclick=()=>{closeEd();saveDoc(view)};
+function closeEd(){if($('logEd').hidden)return;const v=$('logEd').value.trim();$('logEd').hidden=true;$('log').hidden=false;$('edit').textContent='修改';if(v&&v!==days[view].log){days[view].log=v;save(view)}draw()}
+$('edit').onclick=()=>{if(!$('logEd').hidden)return closeEd();$('logEd').value=day().log;$('logEd').hidden=false;$('log').hidden=true;$('edit').textContent='完成修改'};
+
+addEventListener('beforeunload',e=>{if(listening)e.preventDefault()});
+const boot=async d=>{
+  if(d?.draft)$('draft').value=d.draft;draw();pending=await idb('get','p')||null;
+  [sample,tts,mcp,dl,dict,perms]=await Promise.all(['sample','tts','mcp','downloads','dictation','permissions'].map(use));
+  if(dict){let part='';const show=()=>put(base+part);dict.onPartial(e=>{part=e.text;show()});dict.onFinal(e=>{base+=e.text;part='';show()});
+    dict.onState(e=>{if(e.state==='idle'&&listening&&!srOK&&e.reason!=='stopped')quiet().then(()=>{status('聆聽已停止，可以送出或再按一次說話。');draw()})})}
+  if(perms&&SR)try{if(await perms.state('speech')==='unavailable')srOK=false}catch{}
+  await load();
+};
+const hot=window.claude?.hot;hot?.snapshot?.(()=>({draft:$('draft').value}));
+hot?.ready?hot.ready(boot):boot(hot?.data);
+}
+</script></body></html>
