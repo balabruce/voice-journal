@@ -30,6 +30,7 @@ main{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);min-height:6
 .t{max-width:88%;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .t.u{align-self:flex-end;background:var(--mine);padding:10px 14px;border-radius:10px}
 .t.a{font-size:18px}
+#snd{width:44px;height:44px}#vs{margin:0;font-size:14px}
 #box{display:flex;gap:8px;align-items:flex-end}
 textarea{width:100%;background:transparent;border:1px solid var(--line);border-radius:6px;padding:10px;resize:vertical}
 #err{border:1px solid var(--link);border-radius:6px;padding:10px 14px;margin:0}
@@ -52,7 +53,8 @@ textarea{width:100%;background:transparent;border:1px solid var(--line);border-r
 <p id="status" role="status">載入中…</p>
 </section>
 <section id="chat" aria-label="對談">
-<div class="row" style="justify-content:space-between"><h2 id="chatT">今天的對談</h2><button id="voice" aria-pressed="true">AI 語音：開</button></div>
+<div class="row" style="justify-content:space-between"><h2 id="chatT">今天的對談</h2><div class="row"><span id="snd" hidden></span><button id="test">試聽 AI 聲音</button><button id="voice" aria-pressed="true">AI 語音：開</button></div></div>
+<p id="vs" class="soft" role="status" hidden></p>
 <div id="turns" aria-live="polite"></div>
 <div id="err" role="alert" hidden><span id="errT"></span> <button id="retry" hidden>重試</button></div>
 <div id="pend" class="row" hidden><span id="pendT"></span><button id="up">上傳到 Drive</button><button id="dl" hidden>下載錄音</button></div>
@@ -88,7 +90,7 @@ function draw(){
   const label=isT?'今天':`${d.getMonth()+1} 月 ${d.getDate()} 日`;
   $('chatT').textContent=label+'的對談';$('logT').textContent=label+'的工作日誌';
   $('start').hidden=live||!isT;$('start').textContent=D.turns.length?'繼續今天的對談':'開始今天的對談';
-  $('talk').hidden=!live||busy||listening||!(speaking||srOK||dict);$('end').hidden=!live;$('box').hidden=!live;
+  $('test').hidden=live;$('talk').hidden=!live||busy||listening||!(speaking||srOK||dict);$('end').hidden=!live;$('box').hidden=!live;
   $('talk').textContent=speaking?'打斷，換我說':'繼續對談';$('mic').hidden=!live||!stream;$('talk').classList.toggle('on',listening);
   $('talk').disabled=$('send').disabled=$('end').disabled=busy;
   const T=$('turns');T.replaceChildren(...D.turns.map(t=>{const p=document.createElement('p');p.className='t '+t.r;p.textContent=t.t;return p}));
@@ -184,19 +186,54 @@ setInterval(()=>{
   if(n-since>7000&&an&&ac.state==='running')status(peak<.003?'麥克風沒有收到聲音。請確認麥克風沒有靜音，並在 Chrome 網址列左側的設定裡選對麥克風。':n-since>12000&&peak>.02?'有收到你的聲音，但還沒有轉成文字。Chrome 的辨識只聽系統預設的麥克風，請確認預設的是上面這一支。':'我在聽，請直接說話');
 },150);
 
-/* speaking */
-let turn=0,skip=null;
-function hush(){turn++;speaking=false;skip?.();skip=null;try{tts?.stop()}catch{}try{speechSynthesis.cancel()}catch{}}
-const local=t=>new Promise(r=>{try{const u=new SpeechSynthesisUtterance(t);u.lang='zh-TW';u.onend=u.onerror=r;speechSynthesis.speak(u);setTimeout(r,4000+t.length*400)}catch{r()}});
+/* speaking: Claude's voice first, the browser's own when that is not available; every failure is shown */
+let turn=0,skip=null,stopping=null,utter=null,ttsState='idle',drawn=false,sndOn=true;
+const vs=t=>{$('vs').textContent=t;$('vs').hidden=!t},wait=ms=>new Promise(r=>setTimeout(r,ms));
+function hush(){turn++;speaking=false;skip?.();skip=null;
+  if(tts&&(tts.active?tts.active():ttsState!=='idle'))stopping=Promise.race([Promise.resolve(tts.stop()).catch(()=>{}),wait(800)]);
+  try{if(speechSynthesis.speaking||speechSynthesis.pending){speechSynthesis.cancel();stopping=Promise.all([stopping,wait(200)])}}catch{}}
+/* each engine resolves '' once the words were heard, else the reason they were not */
+async function claudeVoice(t,me){
+  let done=false;const p=tts.speak(t,{language:'zh-TW'}).then(()=>'',e=>e?.code==='stopped'&&e.reason?e.reason:e?.code||'unknown').finally(()=>done=true);
+  const watch=(async()=>{for(let i=0;i<40&&!done&&me===turn;i++){await wait(200);if(ttsState==='speaking')return p;
+    if(drawn&&!sndOn){i=0;status('請先按一下喇叭按鈕打開聲音。')}}
+    if(done||me!==turn)return p;Promise.resolve(tts.stop()).catch(()=>{});return 'no_sound'})();
+  return Promise.race([p,watch]);
+}
+async function browserVoice(t,me){
+  const S=window.speechSynthesis;if(!S)return 'no_engine';
+  for(let i=0;i<10&&!S.getVoices().length;i++)await wait(100);
+  if(me!==turn)return '';
+  const z=S.getVoices().filter(v=>/^(zh|cmn)/i.test(v.lang)),v=z.find(v=>/TW|Hant/i.test(v.lang))||z[0];if(!v)return 'no_chinese_voice';
+  return new Promise(r=>{let began=false;const u=utter=new SpeechSynthesisUtterance(t);u.voice=v;u.lang=v.lang;
+    u.onstart=()=>began=true;u.onend=()=>r(began?'':'no_sound');u.onerror=e=>r(e.error||'error');
+    S.resume();S.speak(u);setTimeout(()=>{if(!began){S.cancel();r('no_sound')}},4000);setTimeout(()=>r(''),6000+t.length*500)});
+}
+const VW={no_sound:'沒有開始播放',no_engine:'瀏覽器不支援',no_chinese_voice:'電腦沒有安裝中文語音',no_gesture:'需要先在頁面上按一下',busy:'麥克風佔用中',rate_limited:'使用太頻繁',unavailable:'目前無法使用',upstream_error:'語音服務發生錯誤',null:'這個視窗不提供'};
+const vw=c=>VW[c]||c;
+async function speakOut(t,me){
+  let a='null',b;
+  if(tts&&!dict?.active()){a=await claudeVoice(t,me);
+    if(me!==turn)return;if(!a){vs('聲音來源：Claude 語音');return}
+    if(['viewer_stopped','hidden'].includes(a))return;
+    if(a==='not_granted'){vs('AI 語音在這個頁面的權限選單裡被關閉了，請在那裡重新打開。');return}
+  }else if(tts)a='busy';
+  b=await browserVoice(t,me);if(me!==turn)return;
+  if(!b){vs(`聲音來源：瀏覽器語音（Claude 語音：${vw(a)}）`);return}
+  if(a==='busy'&&dict?.active()){ /* no browser voice: give up the open microphone for this one, then a click reopens it */
+    await dict.stop().catch(()=>{});a=await claudeVoice(t,me);if(me!==turn)return;if(!a){vs('聲音來源：Claude 語音。每次 AI 說完，請按「繼續對談」。');return}}
+  vs(`AI 沒有聲音。Claude 語音：${vw(a)}；瀏覽器語音：${vw(b)}。`);
+}
 async function say(t){ /* speak, then listen again without a click */
   hush();const me=turn;
   if(voice){speaking=true;status('AI 說話中…');draw();
+    await stopping;stopping=null;if(me!==turn)return;
     const d=dict?.active();
-    await Promise.race([new Promise(r=>skip=r),tts&&!d?tts.speak(t).catch(()=>me===turn?local(t):0):local(t)]);
-    if(me!==turn)return;
-    await new Promise(r=>setTimeout(r,d?1200:300));if(me!==turn)return;speaking=false}
+    await Promise.race([new Promise(r=>skip=r),speakOut(t,me)]);if(me!==turn)return;
+    await wait(d?1200:300);if(me!==turn)return;speaking=false;if(!live)status('')}
   listen();draw();
 }
+$('test').onclick=()=>say('你好，我是你的工作日誌夥伴。聽得到我的聲音嗎？');
 $('voice').onclick=()=>{voice=!voice;$('voice').textContent='AI 語音：'+(voice?'開':'關');$('voice').setAttribute('aria-pressed',voice);if(!voice&&speaking){hush();listen()}};
 
 /* conversation */
@@ -303,6 +340,8 @@ const boot=async d=>{
   [sample,tts,mcp,dl,dict,perms]=await Promise.all(['sample','tts','mcp','downloads','dictation','permissions'].map(use));
   if(dict){dict.onPartial(e=>{part=e.text;if(listening&&!srOK&&!typed)put(base+part)});dict.onFinal(e=>{if(!listening||srOK)return;base+=e.text;part='';if(!typed)put(base)});
     dict.onState(e=>{if(e.state==='idle'&&listening&&!srOK)quiet().then(()=>{status('聆聽已停止，按「繼續對談」接著說。');draw()})})}
+  if(tts){tts.onState?.(e=>ttsState=e.state);tts.onSound?.(e=>{drawn=e.drawn;sndOn=e.on});
+    $('snd').hidden=false;Promise.resolve(tts.soundButton?.($('snd'))).then(d=>{$('snd').hidden=!d},()=>{$('snd').hidden=true})}
   if(perms&&SR)try{if(await perms.state('speech')==='unavailable')srOK=false}catch{}
   await load();
 };
